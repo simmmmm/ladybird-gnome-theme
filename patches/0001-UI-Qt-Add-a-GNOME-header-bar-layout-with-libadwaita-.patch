@@ -1,0 +1,656 @@
+From 1c78cc44b5d419dd020222c36180dfaee0661d45 Mon Sep 17 00:00:00 2001
+From: simmmmm <38768749+simmmmm@users.noreply.github.com>
+Date: Thu, 26 Nov 2026 18:46:38 +0100
+Subject: [PATCH] UI/Qt: Add a GNOME header bar layout with libadwaita's look
+ on Linux
+
+On Linux, the toolbar becomes the window's header bar, as in GNOME's
+applications:
+
+- The header bar holds the window controls, and the all-tabs and
+  Ladybird buttons at its trailing end. Its address field sits in the
+  middle with three quarters of the free room.
+- Horizontal tabs sit in a row below the header bar and share the whole
+  row. Each tab is a rounded card, with its title in the middle and its
+  close button shown only under the pointer. The row has no new tab
+  button.
+- The chrome takes its colors and corner radii from libadwaita 1.10, and
+  the window has libadwaita's 15 px corners.
+- The window is filled with the chrome's color rather than the
+  palette's, which left a light ring around a dark window where the
+  platform theme does not follow the interface theme.
+
+Everything hangs off use_header_bar_layout() in ChromeLayout.h. The
+vertical tab layouts are unchanged.
+---
+ UI/Qt/BrowserWindow.cpp |  12 +++--
+ UI/Qt/ChromeLayout.h    |  11 ++++
+ UI/Qt/ChromeStyle.cpp   |  22 ++++++--
+ UI/Qt/ChromeStyle.h     |   6 ++-
+ UI/Qt/TabBar.cpp        | 114 +++++++++++++++++++++++++++++++++++-----
+ UI/Qt/Theme.cpp         |  56 ++++++++++----------
+ UI/Qt/WindowToolbar.cpp |  22 +++++++-
+ UI/Qt/WindowToolbar.h   |   2 +
+ 8 files changed, 192 insertions(+), 53 deletions(-)
+
+diff --git a/UI/Qt/BrowserWindow.cpp b/UI/Qt/BrowserWindow.cpp
+index bf9e5762..f733bc12 100644
+--- a/UI/Qt/BrowserWindow.cpp
++++ b/UI/Qt/BrowserWindow.cpp
+@@ -72,7 +72,8 @@ namespace Ladybird {
+ static constexpr int LADYBIRD_MENU_WIDTH = 280;
+ static constexpr int WINDOW_RESIZE_BORDER_WIDTH = 6;
+ static constexpr int WINDOW_RESIZE_CORNER_WIDTH = WINDOW_RESIZE_BORDER_WIDTH * 2;
+-static constexpr int WINDOW_CORNER_RADIUS = 6;
++// NB: A window with a header bar has corners as round as libadwaita's windows.
++static constexpr int WINDOW_CORNER_RADIUS = use_header_bar_layout() ? 15 : 6;
+ static constexpr int MENU_BAR_LEADING_ROOM = 8;
+ #if defined(AK_OS_MACOS)
+ // NB: AppKit puts the traffic lights 10 px in, so they move this far to sit NATIVE_MACOS_WINDOW_CONTROLS_INSET in.
+@@ -2126,20 +2127,23 @@ void BrowserWindow::paintEvent(QPaintEvent* event)
+     QMainWindow::paintEvent(event);
+ 
+     QPainter painter(this);
++    // NB: The window shows through between its outline and the chrome, so it is filled with the chrome's color rather
++    //     than the palette's, which stays the system's where the platform theme does not follow the interface theme.
++    auto fill = ChromeStyle::chrome_background(Theme::chrome_palette(*this));
+     if (!should_draw_window_border()) {
+ #if !defined(AK_OS_MACOS)
+-        painter.fillRect(rect(), palette().window());
++        painter.fillRect(rect(), fill);
+ #endif
+         return;
+     }
+ 
+     if (testAttribute(Qt::WA_OpaquePaintEvent))
+-        painter.fillRect(rect(), palette().window());
++        painter.fillRect(rect(), fill);
+     painter.setRenderHint(QPainter::Antialiasing);
+ 
+     auto color = ChromeStyle::chrome_window_outline(Theme::chrome_palette(*this));
+     painter.setPen(QPen(color, 1));
+-    painter.setBrush(palette().window());
++    painter.setBrush(fill);
+     painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), WINDOW_CORNER_RADIUS - 0.5, WINDOW_CORNER_RADIUS - 0.5);
+ }
+ 
+diff --git a/UI/Qt/ChromeLayout.h b/UI/Qt/ChromeLayout.h
+index de222bc3..b37cfd88 100644
+--- a/UI/Qt/ChromeLayout.h
++++ b/UI/Qt/ChromeLayout.h
+@@ -36,6 +36,17 @@ static constexpr bool use_native_macos_window_controls()
+ #endif
+ }
+ 
++// On Linux, the toolbar is the window's header bar, as in GNOME's applications: it holds the window controls and the
++// Ladybird button, and horizontal tabs sit in a row below it.
++static constexpr bool use_header_bar_layout()
++{
++#if defined(AK_OS_LINUX)
++    return true;
++#else
++    return false;
++#endif
++}
++
+ struct BrowserChromeLayoutPolicy {
+     int expanded_sidebar_width;
+     int collapsed_sidebar_width;
+diff --git a/UI/Qt/ChromeStyle.cpp b/UI/Qt/ChromeStyle.cpp
+index 29072dd4..6bbd270b 100644
+--- a/UI/Qt/ChromeStyle.cpp
++++ b/UI/Qt/ChromeStyle.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include <AK/Platform.h>
++#include <UI/Qt/ChromeLayout.h>
+ #include <UI/Qt/ChromeStyle.h>
+ #include <UI/Qt/StringUtils.h>
+ #include <UI/Qt/SystemAppearance.h>
+@@ -79,6 +80,9 @@ WindowActivity window_activity(QWidget const& widget)
+ 
+ QColor chrome_tab_strip_background(QPalette const& palette)
+ {
++    // The tab row below a header bar is part of the header bar.
++    if (use_header_bar_layout())
++        return Theme::chrome(palette).toolbar;
+     return Theme::chrome(palette).strip;
+ }
+ 
+@@ -140,6 +144,9 @@ QColor chrome_control_border(QPalette const&)
+ // The active tab shares the color of the toolbar below it.
+ QColor chrome_active_tab_surface(QPalette const& palette)
+ {
++    // On a tab row of the toolbar's color, the selected tab is tinted with the text color, as in libadwaita's tab bar.
++    if (use_header_bar_layout())
++        return mix(Theme::chrome(palette).toolbar, Theme::chrome(palette).text, 0.1);
+     return Theme::chrome(palette).toolbar;
+ }
+ 
+@@ -308,6 +315,7 @@ QWidget#LadybirdToolbarContainer {{
+ }}
+ 
+ QWidget#LadybirdToolbarContainer[bookmarksBarBelow="true"],
++QWidget#LadybirdToolbarContainer[tabRowBelow="true"],
+ QWidget#LadybirdToolbarContainer[verticalTabs="true"] {{
+     border-bottom-color: transparent;
+ }}
+@@ -539,8 +547,8 @@ QLineEdit#LadybirdLocationEdit {{
+     background: {0};
+     border: 1px solid {2};
+     border-radius: {16}px;
+-    min-height: 26px;
+-    max-height: 26px;
++    min-height: {19}px;
++    max-height: {19}px;
+     padding: 0 8px;
+     placeholder-text-color: {5};
+ }}
+@@ -649,7 +657,7 @@ QLineEdit#LadybirdLocationEdit QToolButton {{
+ )",
+                surface, hover, border, focus_border, text, placeholder, hover_border,
+                not_secure_text, not_secure_background, not_secure_hover, not_secure_pressed, zoom_text, zoom_background, zoom_hover, zoom_pressed, focus, LOCATION_EDIT_CORNER_RADIUS,
+-               style_sheet_color(chrome.hover), style_sheet_color(panel.pressed))
++               style_sheet_color(chrome.hover), style_sheet_color(panel.pressed), LOCATION_EDIT_INNER_HEIGHT)
+         + text_selection_style_sheet({ "QLineEdit#LadybirdLocationEdit" }, Theme::address_field_text_selection(palette, QPalette::Active),
+             Theme::address_field_text_selection(palette, QPalette::Inactive));
+ }
+@@ -1125,11 +1133,15 @@ QString tab_widget_style_sheet(QPalette const& palette)
+     // The sidebar's edge shows up clearly while it can be dragged, to show that the sidebar can be resized.
+     auto sidebar_separator_hover = style_sheet_color(mix(tab_strip_background, chrome_text(palette), dark ? 0.30 : 0.28));
+ 
+-    return qformatted(R"(
++    // NB: The tab row below a header bar is the bottom of the chrome, so it carries the line between chrome and page.
++    auto tab_strip_edge = use_header_bar_layout()
++        ? qformatted("QWidget#LadybirdTabStrip {{ border-bottom: 1px solid {}; }}\n", style_sheet_color(chrome_border(palette)))
++        : QString {};
++
++    return tab_strip_edge + qformatted(R"(
+ QWidget#LadybirdTabStrip {{
+     color: {4};
+     background: {0};
+-    border: 0;
+ }}
+ 
+ QWidget#LadybirdVerticalTabBar {{
+diff --git a/UI/Qt/ChromeStyle.h b/UI/Qt/ChromeStyle.h
+index fdc96872..c13db3b9 100644
+--- a/UI/Qt/ChromeStyle.h
++++ b/UI/Qt/ChromeStyle.h
+@@ -8,6 +8,7 @@
+ 
+ #include <AK/Optional.h>
+ #include <AK/Types.h>
++#include <UI/Qt/ChromeLayout.h>
+ #include <QColor>
+ #include <QString>
+ #include <QStringList>
+@@ -22,7 +23,10 @@ class QWidget;
+ 
+ namespace Ladybird::ChromeStyle {
+ 
+-constexpr inline int LOCATION_EDIT_CORNER_RADIUS = 7;
++constexpr inline int LOCATION_EDIT_CORNER_RADIUS = 9;
++// The address field's height inside its 1 px border. In a header bar, the field is a little taller, as the tabs' cards
++// below it are.
++constexpr inline int LOCATION_EDIT_INNER_HEIGHT = use_header_bar_layout() ? 28 : 26;
+ // One turn of the loading ring.
+ constexpr inline int LOADING_RING_PERIOD_MS = 900;
+ // Before the site responds, the ring turns more slowly, at half opacity.
+diff --git a/UI/Qt/TabBar.cpp b/UI/Qt/TabBar.cpp
+index 2c4dd3ea..204162a7 100644
+--- a/UI/Qt/TabBar.cpp
++++ b/UI/Qt/TabBar.cpp
+@@ -86,7 +86,8 @@
+ namespace Ladybird {
+ 
+ static constexpr auto LADYBIRD_TAB_MIME_TYPE = "application/x-ladybird-tab";
+-static constexpr int HORIZONTAL_TAB_STRIP_HEIGHT = 35;
++// NB: Below a header bar, the tabs are cards of their own with room around them, as in libadwaita's tab bar.
++static constexpr int HORIZONTAL_TAB_STRIP_HEIGHT = use_header_bar_layout() ? 41 : 35;
+ // Horizontal tabs reach the bottom of the strip, where the selected tab joins the toolbar below it. What belongs to the
+ // tabs, such as their contents and the new tab button, is centered on the middle of the selected tab, 20 px down the
+ // strip. What belongs to the window, such as the window controls and the Ladybird button, is centered on the traffic
+@@ -116,7 +117,8 @@ static constexpr qreal UNLOADED_TAB_FAVICON_OPACITY = 0.5;
+ static constexpr int HORIZONTAL_TAB_STRIP_FADE_WIDTH = 28;
+ // Below this content width, a horizontal tab shows its favicon alone.
+ static constexpr int HORIZONTAL_TAB_MIN_CONTENT_WIDTH_FOR_TITLE = 48;
+-static constexpr int HORIZONTAL_TAB_MAX_WIDTH = 232;
++// NB: Below a header bar, the tabs share the whole row between them, as in libadwaita's tab bar.
++static constexpr int HORIZONTAL_TAB_MAX_WIDTH = use_header_bar_layout() ? 10000 : 232;
+ // A pinned tab's tile shows only its favicon. In the sidebar, the tiles sit in a grid of this many columns.
+ static constexpr int PINNED_TAB_COLUMNS = 4;
+ static constexpr int HORIZONTAL_PINNED_TAB_WIDTH = 44;
+@@ -163,11 +165,20 @@ static constexpr int HORIZONTAL_TAB_CARD_SHAPE_TOP_INSET = 5;
+ static constexpr int HORIZONTAL_TAB_CARD_SHAPE_BOTTOM_INSET = 1;
+ // The selected tab fills its whole tab, with rounded top corners, and joins the toolbar with an inverted curve at the
+ // foot of each side.
+-static constexpr qreal HORIZONTAL_SELECTED_TAB_RADIUS = 8;
++static constexpr qreal HORIZONTAL_SELECTED_TAB_RADIUS = 9;
+ // The selected tab's top sits this far below the top of the other tabs, 5 px down the strip, while its contents stay
+ // centered with theirs.
+ static constexpr int HORIZONTAL_SELECTED_TAB_TOP_INSET = 4;
+ static constexpr qreal HORIZONTAL_TAB_FOOT_RADIUS = 8;
++// Below a header bar, a tab's card keeps this far from the top and the bottom of the strip, and from the tab beside it.
++// NB: The address field above keeps 5 px to the header bar's bottom, so the card sits midway between the field and the
++//     line along the bottom of the strip, 6 px from either.
++static constexpr int HEADER_BAR_TAB_CARD_TOP_INSET = 1;
++static constexpr int HEADER_BAR_TAB_CARD_BOTTOM_INSET = 6;
++static constexpr int HEADER_BAR_TAB_CARD_GAP = 2;
++// The first and the last card on the row below a header bar are as far from the window's sides as the cards are from
++// the address field above: this margin, and the gap each card keeps to the tab beside it.
++static constexpr int HEADER_BAR_TAB_ROW_MARGIN = 4;
+ // A dragged tab is drawn as a card with a shadow. Its image leaves room for the shadow.
+ static constexpr int TAB_DRAG_IMAGE_MARGIN = 48;
+ // A tab starts to be dragged once the mouse has moved this far with the button down.
+@@ -177,11 +188,15 @@ static constexpr int TAB_DETACH_DISTANCE = 40;
+ // A closing tab fades out over this much of the time the other tabs take to close the gap it leaves.
+ static constexpr qreal CLOSING_TAB_FADE_PORTION = 0.4;
+ // The first and last tabs are this much wider, on the outer side, to make room for their feet at the ends of the tab bar.
+-static constexpr int HORIZONTAL_TAB_END_ROOM = 8;
+-static_assert(HORIZONTAL_TAB_END_ROOM >= HORIZONTAL_TAB_FOOT_RADIUS);
++// NB: Cards below a header bar have no feet.
++static constexpr int HORIZONTAL_TAB_END_ROOM = use_header_bar_layout() ? 0 : 8;
++static_assert(use_header_bar_layout() || HORIZONTAL_TAB_END_ROOM >= HORIZONTAL_TAB_FOOT_RADIUS);
+ // Each end of a tab's content is about as far from the tab's side as it is from the tab's top: the favicon 7 px in from
+ // the left, and the close button's glyph 11 px in from the right.
+ static constexpr int HORIZONTAL_TAB_CONTENT_LEFT_PADDING = 4;
++// Below a header bar, the favicon gets this much more room before it, which puts it as far from the start of its card
++// as from the card's top and bottom.
++static constexpr int HEADER_BAR_TAB_CONTENT_EXTRA_LEFT_PADDING = use_header_bar_layout() ? 4 : 0;
+ static constexpr int HORIZONTAL_TAB_CONTENT_RIGHT_PADDING = 2;
+ static constexpr int HORIZONTAL_TAB_CONTENT_GAP = 8;
+ // The buttons after the tabs each take a slot of this size. The new tab button is a little smaller, in the middle of its
+@@ -365,6 +380,9 @@ static QRectF horizontal_tab_card_shape_rect(QRectF const& rect, HorizontalTabEn
+     auto inset = HORIZONTAL_TAB_CARD_SHAPE_HORIZONTAL_INSET * horizontal_tab_padding_scale(rect, end_room);
+     auto left_inset = inset + end_room.left;
+     auto right_inset = inset + end_room.right;
++    // NB: Below a header bar, the card is in the middle of the row, where the selected tab's body is.
++    if (use_header_bar_layout())
++        return rect.adjusted(left_inset, HEADER_BAR_TAB_CARD_TOP_INSET - HORIZONTAL_TAB_TOP_INSET, -right_inset, -HEADER_BAR_TAB_CARD_BOTTOM_INSET);
+     return rect.adjusted(left_inset, HORIZONTAL_TAB_CARD_SHAPE_TOP_INSET, -right_inset, -HORIZONTAL_TAB_CARD_SHAPE_BOTTOM_INSET);
+ }
+ 
+@@ -372,6 +390,11 @@ static QRectF horizontal_tab_card_shape_rect(QRectF const& rect, HorizontalTabEn
+ // right foot. Filling it closes it along the bottom edge, where the tab meets the toolbar.
+ static QPainterPath horizontal_selected_tab_path(QRectF const& body)
+ {
++    if (use_header_bar_layout()) {
++        QPainterPath card;
++        card.addRoundedRect(body, HORIZONTAL_SELECTED_TAB_RADIUS, HORIZONTAL_SELECTED_TAB_RADIUS);
++        return card;
++    }
+     auto top_radius = HORIZONTAL_SELECTED_TAB_RADIUS;
+     auto flare = HORIZONTAL_TAB_FOOT_RADIUS;
+     auto left = body.left();
+@@ -392,6 +415,11 @@ static QPainterPath horizontal_selected_tab_path(QRectF const& body)
+ // The hovered horizontal tab's outline: the selected tab's body, with its rounded top corners but without its feet.
+ static QPainterPath horizontal_hovered_tab_path(QRectF const& body)
+ {
++    if (use_header_bar_layout()) {
++        QPainterPath card;
++        card.addRoundedRect(body, HORIZONTAL_SELECTED_TAB_RADIUS, HORIZONTAL_SELECTED_TAB_RADIUS);
++        return card;
++    }
+     auto top_radius = HORIZONTAL_SELECTED_TAB_RADIUS;
+     auto left = body.left();
+     auto right = body.right();
+@@ -470,6 +498,9 @@ static int horizontal_tab_close_button_x_in_favicon_place(QRectF const& content_
+ // The selected horizontal tab's body: the whole width of the tab, from just below its top down to the toolbar.
+ static QRectF horizontal_selected_tab_body_rect(QRectF const& tab_rect, HorizontalTabEndRoom end_room)
+ {
++    // Below a header bar, the selected tab is a card that stands clear of the strip's edges and of the tabs beside it.
++    if (use_header_bar_layout())
++        return { tab_rect.left() + end_room.left + HEADER_BAR_TAB_CARD_GAP, tab_rect.top() + HEADER_BAR_TAB_CARD_TOP_INSET - HORIZONTAL_TAB_TOP_INSET, tab_rect.width() - end_room.left - end_room.right - (2 * HEADER_BAR_TAB_CARD_GAP), tab_rect.height() - HEADER_BAR_TAB_CARD_TOP_INSET - HEADER_BAR_TAB_CARD_BOTTOM_INSET + HORIZONTAL_TAB_TOP_INSET };
+     return { tab_rect.left() + end_room.left, tab_rect.top() + HORIZONTAL_SELECTED_TAB_TOP_INSET, tab_rect.width() - end_room.left - end_room.right, tab_rect.height() - HORIZONTAL_SELECTED_TAB_TOP_INSET };
+ }
+ 
+@@ -1430,6 +1461,15 @@ void TabBar::paintEvent(QPaintEvent*)
+         paint_icon(icon_rect);
+         contents_rect.setLeft(icon_rect.right() + HORIZONTAL_TAB_CONTENT_GAP);
+ 
++        // Below a header bar, a tab's title sits in the middle of the tab, as in libadwaita's tab bar, and its favicon
++        // stays at the start. The title starts further left only where the middle has no room for it.
++        if (!is_vertical && use_header_bar_layout()) {
++            auto title_width = static_cast<int>(ceil(QFontMetricsF(title_font).horizontalAdvance(tabText(index))));
++            auto centered_left = layout_rect.center().x() - (title_width / 2);
++            auto last_left = contents_rect.right() + 1 - title_width;
++            contents_rect.setLeft(max(contents_rect.left(), min(centered_left, last_left)));
++        }
++
+         auto title = tabText(index);
+         auto paint_title = [&] {
+             painter.setFont(title_font);
+@@ -2169,7 +2209,7 @@ QRectF TabBar::horizontal_tab_contents_rect(int index, QRect const& tab_rect) co
+     auto end_room = horizontal_tab_end_room(index);
+     auto card = horizontal_tab_card_shape_rect(QRectF(tab_rect), end_room);
+     auto padding_scale = horizontal_tab_padding_scale(QRectF(tab_rect), end_room);
+-    return card.adjusted(HORIZONTAL_TAB_CONTENT_LEFT_PADDING * padding_scale, 0, -HORIZONTAL_TAB_CONTENT_RIGHT_PADDING * padding_scale, 0);
++    return card.adjusted((HORIZONTAL_TAB_CONTENT_LEFT_PADDING + HEADER_BAR_TAB_CONTENT_EXTRA_LEFT_PADDING) * padding_scale, 0, -HORIZONTAL_TAB_CONTENT_RIGHT_PADDING * padding_scale, 0);
+ }
+ 
+ int TabBar::horizontal_tabs_end_offset() const
+@@ -2957,6 +2997,10 @@ void TabBar::update_tab_button_geometry()
+                 if (close_button->pos() != close_button_position)
+                     close_button->move(close_button_position);
+                 auto show_close_button = !is_dragged && !is_growing && (has_room || replaces_favicon) && is_in_view(close_button);
++                // Below a header bar, a tab shows its close button only under the pointer, as the tabs of GNOME's
++                // applications do.
++                if (use_header_bar_layout() && index != m_hovered_tab_index && !replaces_favicon)
++                    show_close_button = false;
+                 // NB: A close button that stood in the favicon's place hides at once as its tab is deselected, rather
+                 //     than fading out over the favicon.
+                 if (!show_close_button && !has_room && close_button->isVisible())
+@@ -4418,6 +4462,8 @@ int TabWidget::vertical_tabs_layout_width() const
+ 
+ bool TabWidget::should_show_window_controls_in_tab_toolbar() const
+ {
++    if (use_header_bar_layout() && m_tab_bar->tab_layout() == TabLayout::Horizontal)
++        return m_window_controls_visible;
+     return m_window_controls_visible && m_tab_bar->tab_layout() != TabLayout::Horizontal && !vertical_tabs_hold_window_controls() && !toolbar_is_in_sidebar();
+ }
+ 
+@@ -4580,7 +4626,9 @@ void TabWidget::rebuild_layout()
+         rebuild_layout_for_horizontal_tabs();
+         rebuild_page_column();
+ 
+-        m_main_layout->addWidget(m_tab_bar_row);
++        // NB: With a header bar, the tab row is in the page column, below the toolbar (see rebuild_page_column()).
++        if (!use_header_bar_layout())
++            m_main_layout->addWidget(m_tab_bar_row);
+         m_main_layout->addWidget(m_page_column, 1);
+         m_page_column->show();
+         m_vertical_tabs_content->hide();
+@@ -4619,6 +4667,16 @@ void TabWidget::rebuild_layout_for_horizontal_tabs()
+     m_new_tab_button->setParent(m_tab_bar_row);
+     m_new_tab_button->show();
+     auto new_tab_button_room = HORIZONTAL_NEW_TAB_BUTTON_GAP - HORIZONTAL_TAB_END_ROOM + HORIZONTAL_NEW_TAB_BUTTON_SIZE + horizontal_tab_strip_drag_space();
++    // NB: With a header bar, the toolbar holds the Ladybird button and the window controls (see
++    //     place_toolbar_sidebar_buttons()), and the tabs have the whole row, with no new tab button after them.
++    if (use_header_bar_layout()) {
++        m_new_tab_button->hide();
++        m_tab_bar_row_layout->setContentsMargins(HEADER_BAR_TAB_ROW_MARGIN, 0, HEADER_BAR_TAB_ROW_MARGIN, 0);
++        m_tab_bar_row_layout->addWidget(m_tab_bar, 0, Qt::AlignBottom);
++        m_tab_bar_row_layout->addStretch(1);
++        return;
++    }
++
+     // The Ladybird button comes first after the traffic lights, and first on the strip where the window controls are
+     // on the other side. The all-tabs button follows it.
+     // NB: The first tab's room for its foot takes part of the gap after the all-tabs button.
+@@ -4643,7 +4701,8 @@ void TabWidget::rebuild_layout_for_horizontal_tabs()
+ 
+ void TabWidget::place_horizontal_new_tab_button()
+ {
+-    if (m_tab_bar->tab_layout() != TabLayout::Horizontal)
++    // NB: The row below a header bar has no new tab button.
++    if (m_tab_bar->tab_layout() != TabLayout::Horizontal || use_header_bar_layout())
+         return;
+ 
+     // The button is centered on the middle of the tabs, like everything else on the strip.
+@@ -4657,6 +4716,7 @@ void TabWidget::place_horizontal_new_tab_button()
+         + ((card_height - HORIZONTAL_NEW_TAB_BUTTON_HIT_SIZE) / 2);
+     // Let the button reach the top of the strip when the window has no resize frame.
+     auto hit_top = window()->contentsMargins().top() == 0 ? 0 : nominal_top;
++
+     m_new_tab_button->setFixedHeight(HORIZONTAL_NEW_TAB_BUTTON_HIT_SIZE + nominal_top - hit_top);
+     m_new_tab_button->move(x + ((HORIZONTAL_NEW_TAB_BUTTON_SIZE - m_new_tab_button->width()) / 2), hit_top);
+     m_new_tab_button->raise();
+@@ -4869,10 +4929,13 @@ void TabWidget::place_all_tabs_and_sidebar_toggle()
+     }
+ 
+     if (!toolbar_is_in_sidebar()) {
+-        if (m_all_tabs_button->parentWidget() != m_ladybird_buttons) {
++        // NB: At the trailing end of a header bar, the Ladybird button comes last, next to the window controls.
++        auto* buttons_layout = static_cast<QBoxLayout*>(m_ladybird_buttons->layout());
++        auto comes_first = use_header_bar_layout() && m_tab_bar->tab_layout() == TabLayout::Horizontal;
++        if (m_all_tabs_button->parentWidget() != m_ladybird_buttons || (buttons_layout->indexOf(m_all_tabs_button) == 0) != comes_first) {
+             m_all_tabs_button->setParent(m_ladybird_buttons);
+-            m_ladybird_buttons->layout()->addWidget(m_all_tabs_button);
+-            static_cast<QBoxLayout*>(m_ladybird_buttons->layout())->setAlignment(m_all_tabs_button, Qt::AlignVCenter);
++            buttons_layout->removeWidget(m_all_tabs_button);
++            buttons_layout->insertWidget(comes_first ? 0 : -1, m_all_tabs_button, 0, Qt::AlignVCenter);
+             m_all_tabs_button->show();
+         }
+         return;
+@@ -4907,6 +4970,20 @@ void TabWidget::place_toolbar_sidebar_buttons()
+ 
+     trailing_slot.setVisible(m_tab_bar_visible && on_right);
+ 
++    // A header bar holds the all-tabs and Ladybird buttons at its trailing end, before the window controls, where GNOME's
++    // applications have their menu.
++    if (use_header_bar_layout() && !is_vertical && m_tab_bar_visible) {
++        slot.hide();
++        if (m_ladybird_buttons->parentWidget() != &trailing_slot) {
++            m_ladybird_buttons->setParent(&trailing_slot);
++            m_ladybird_button->set_tile_vertical_offset(0);
++            static_cast<QBoxLayout*>(trailing_slot.layout())->addWidget(m_ladybird_buttons, 0, Qt::AlignVCenter);
++        }
++        m_ladybird_buttons->show();
++        trailing_slot.show();
++        return;
++    }
++
+     if (!m_tab_bar_visible || !is_vertical || (m_vertical_tabs_expanded && !on_right)) {
+         slot.hide();
+         return;
+@@ -5046,6 +5123,8 @@ void TabWidget::rebuild_layout_for_vertical_tabs()
+ 
+     m_vertical_tab_bar_column_layout->addWidget(m_tab_bar);
+     m_vertical_tab_bar_column_layout->addWidget(m_new_tab_button, 0, vertical_tabs_are_on_right() ? Qt::AlignRight : Qt::AlignLeft);
++    // NB: The button is hidden while the tabs are in a row below a header bar.
++    m_new_tab_button->show();
+     m_vertical_tab_bar_column_layout->addStretch(1);
+ 
+     // The toolbar's other buttons sit at the bottom of the sidebar that holds it.
+@@ -5128,6 +5207,8 @@ void TabWidget::rebuild_page_column()
+     m_toolbar_follows_page_column = true;
+     m_toolbar_placeholder->setVisible(m_tab_bar_visible);
+     m_page_column_layout->addWidget(m_toolbar_placeholder);
++    if (use_header_bar_layout() && m_tab_bar->tab_layout() == TabLayout::Horizontal)
++        m_page_column_layout->addWidget(m_tab_bar_row);
+     add_page_to_page_column();
+ }
+ 
+@@ -5363,8 +5444,12 @@ void TabWidget::update_tab_layout()
+ 
+     // Everything on the strip but the tab bar: its margins, the window controls, and the new tab button with its gap.
+     auto margins = m_tab_bar_row_layout->contentsMargins();
+-    auto controls_width = margins.left() + margins.right() + HORIZONTAL_NEW_TAB_BUTTON_GAP - HORIZONTAL_TAB_END_ROOM + HORIZONTAL_NEW_TAB_BUTTON_SIZE + horizontal_tab_strip_drag_space();
+-    controls_width += m_ladybird_buttons->sizeHint().width() + LADYBIRD_BUTTONS_TRAILING_GAP - HORIZONTAL_TAB_END_ROOM;
++    auto controls_width = margins.left() + margins.right();
++    // NB: With a header bar, the toolbar holds the Ladybird button, and the row has no new tab button.
++    if (!use_header_bar_layout()) {
++        controls_width += HORIZONTAL_NEW_TAB_BUTTON_GAP - HORIZONTAL_TAB_END_ROOM + HORIZONTAL_NEW_TAB_BUTTON_SIZE + horizontal_tab_strip_drag_space();
++        controls_width += m_ladybird_buttons->sizeHint().width() + LADYBIRD_BUTTONS_TRAILING_GAP - HORIZONTAL_TAB_END_ROOM;
++    }
+     // NB: This is the room the window controls need, and not their width, which shrinks along with a strip that is too
+     //     narrow for them. The minimum width below would then follow it down.
+     if (!m_window_controls->isHidden())
+@@ -5416,6 +5501,7 @@ void TabWidget::update_tab_chrome_visibility()
+     auto is_horizontal = tab_layout == TabLayout::Horizontal;
+     auto show_top_row = m_tab_bar_visible && is_horizontal;
+     m_tab_bar_row->setVisible(show_top_row);
++    m_toolbar->set_tab_row_below(use_header_bar_layout() && show_top_row);
+     m_toolbar->setVisible(m_tab_bar_visible);
+     m_toolbar_placeholder->setVisible(m_tab_bar_visible && m_toolbar_follows_page_column);
+     m_vertical_tab_bar_column->setVisible(m_tab_bar_visible && !is_horizontal);
+@@ -5424,7 +5510,7 @@ void TabWidget::update_tab_chrome_visibility()
+ 
+     auto show_window_controls = m_window_controls_visible
+         && m_tab_bar_visible
+-        && (is_horizontal || (!use_native_macos_window_controls() && (vertical_tabs_hold_window_controls() || toolbar_is_in_sidebar())));
++        && ((is_horizontal && !use_header_bar_layout()) || (!use_native_macos_window_controls() && (vertical_tabs_hold_window_controls() || toolbar_is_in_sidebar())));
+     if (m_window_controls_reveal) {
+         // NB: Without a toolbar row or a tab strip, nothing holds the window controls, so they stay out of sight.
+         if (show_window_controls && !is_horizontal && !vertical_tabs_hold_window_controls()) {
+diff --git a/UI/Qt/Theme.cpp b/UI/Qt/Theme.cpp
+index 9ee546d9..10ca4b3c 100644
+--- a/UI/Qt/Theme.cpp
++++ b/UI/Qt/Theme.cpp
+@@ -57,19 +57,19 @@ static QColor rgba(int red, int green, int blue, qreal alpha)
+ }
+ 
+ static ChromeColors const light_chrome {
+-    .strip = rgb(0xdcdce0),
++    .strip = rgb(0xebebed),
+     .toolbar = rgb(0xffffff),
+-    .sidebar = rgb(0xdcdce0),
+-    .field = rgba(0, 0, 0, 0.08),
++    .sidebar = rgb(0xebebed),
++    .field = rgba(0, 0, 6, 0.08),
+     .field_focused = rgb(0xffffff),
+-    .text = rgb(0x1d1d1f),
++    .text = rgb(0x333338),
+     .muted = rgb(0x5d5d64),
+-    .icon = rgb(0x3a3a40),
++    .icon = rgb(0x333338),
+     .disabled = rgb(0xb3b3b9),
+-    .hover = rgba(0, 0, 0, 0.06),
+-    .strip_hover = rgba(0, 0, 0, 0.06),
+-    .separator = rgb(0xbcbcc2),
+-    .divider = rgb(0xd2d2d6),
++    .hover = rgba(0, 0, 6, 0.056),
++    .strip_hover = rgba(0, 0, 6, 0.056),
++    .separator = rgb(0xcfcfd1),
++    .divider = rgb(0xe0e0e1),
+     .warning = rgb(0xb25d00),
+     .warning_fill = rgb(0xfde0b8),
+     .warning_ink = rgb(0x6e3300),
+@@ -79,19 +79,19 @@ static ChromeColors const light_chrome {
+ };
+ 
+ static ChromeColors const dark_chrome {
+-    .strip = rgb(0x141416),
+-    .toolbar = rgb(0x2e2e31),
+-    .sidebar = rgb(0x2e2e31),
+-    .field = rgba(255, 255, 255, 0.08),
+-    .field_focused = rgb(0x3a3a3e),
+-    .text = rgb(0xf2f2f5),
++    .strip = rgb(0x222226),
++    .toolbar = rgb(0x2e2e32),
++    .sidebar = rgb(0x2e2e32),
++    .field = rgba(255, 255, 255, 0.10),
++    .field_focused = rgb(0x434347),
++    .text = rgb(0xffffff),
+     .muted = rgb(0xacacb4),
+-    .icon = rgb(0xdcdce1),
++    .icon = rgb(0xffffff),
+     .disabled = rgb(0x5b5b61),
+-    .hover = rgba(255, 255, 255, 0.06),
+-    .strip_hover = rgba(255, 255, 255, 0.06),
+-    .separator = rgb(0x3d3d42),
+-    .divider = rgb(0x0a0a0c),
++    .hover = rgba(255, 255, 255, 0.07),
++    .strip_hover = rgba(255, 255, 255, 0.07),
++    .separator = rgb(0x434346),
++    .divider = rgb(0x1d1d20),
+     .warning = rgb(0xf2a33a),
+     .warning_fill = rgb(0x4f3416),
+     .warning_ink = rgb(0xffc46e),
+@@ -168,16 +168,16 @@ static ChromeColors const dark_increased_contrast_chrome {
+ };
+ 
+ static PanelColors const light_panel {
+-    .surface = rgb(0xfbfbfc),
+-    .text = rgb(0x1d1d1f),
+-    .body = rgb(0x3a3a40),
++    .surface = rgb(0xffffff),
++    .text = rgb(0x333338),
++    .body = rgb(0x333338),
+     .muted = rgb(0x5d5d64),
+     .shortcut = rgb(0x6e6e75),
+     .separator = rgb(0xdcdce0),
+     .separator_soft = rgb(0xececef),
+     .control = rgba(0, 0, 0, 0.06),
+     .pressed = rgba(0, 0, 0, 0.09),
+-    .page = rgb(0xffffff),
++    .page = rgb(0xfafafb),
+     .edge = rgba(0, 0, 0, 0.10),
+     .link = rgb(0x0a66d0),
+     .warning = rgb(0x8a4700),
+@@ -187,16 +187,16 @@ static PanelColors const light_panel {
+ };
+ 
+ static PanelColors const dark_panel {
+-    .surface = rgb(0x333336),
+-    .text = rgb(0xf2f2f5),
+-    .body = rgb(0xdcdce1),
++    .surface = rgb(0x36363a),
++    .text = rgb(0xffffff),
++    .body = rgb(0xffffff),
+     .muted = rgb(0xacacb4),
+     .shortcut = rgb(0x9a9aa2),
+     .separator = rgb(0x3d3d42),
+     .separator_soft = rgb(0x333337),
+     .control = rgba(255, 255, 255, 0.10),
+     .pressed = rgba(255, 255, 255, 0.14),
+-    .page = rgb(0x1c1c1e),
++    .page = rgb(0x1d1d20),
+     .edge = rgba(255, 255, 255, 0.12),
+     .link = rgb(0x6aa8ff),
+     .warning = rgb(0xf2a33a),
+diff --git a/UI/Qt/WindowToolbar.cpp b/UI/Qt/WindowToolbar.cpp
+index 22903427..0e44d07e 100644
+--- a/UI/Qt/WindowToolbar.cpp
++++ b/UI/Qt/WindowToolbar.cpp
+@@ -1218,6 +1218,9 @@ WindowToolbar::WindowToolbar(WebView::IsPrivate is_private, QWidget* parent)
+     m_toolbar->setObjectName("LadybirdNavigationToolbar");
+     m_toolbar->setFixedHeight(browser_chrome_layout_policy().toolbar_height);
+     m_toolbar->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
++    // A header bar is what the window is moved by, as the tabs below it have their whole row.
++    if (use_header_bar_layout())
++        m_toolbar->setProperty(WINDOW_DRAG_REGION_PROPERTY, true);
+ 
+     auto* toolbar_container_layout = new QVBoxLayout(this);
+     toolbar_container_layout->setSpacing(0);
+@@ -1435,7 +1438,14 @@ void WindowToolbar::lay_out_as_row()
+     toolbar_layout->addWidget(m_sidebar_slot, 0, Qt::AlignVCenter);
+     toolbar_layout->addWidget(m_navigation_buttons, 0, Qt::AlignVCenter);
+     m_navigation_buttons->show();
+-    toolbar_layout->addWidget(&field_slot(), 1);
++    // A header bar keeps its address field in the middle, with an eighth of the free room on either side of it.
++    if (use_header_bar_layout()) {
++        toolbar_layout->addStretch(1);
++        toolbar_layout->addWidget(&field_slot(), 6);
++        toolbar_layout->addStretch(1);
++    } else {
++        toolbar_layout->addWidget(&field_slot(), 1);
++    }
+     toolbar_layout->addWidget(m_downloads_button, 0, Qt::AlignVCenter);
+     if (m_feedback_button)
+         toolbar_layout->addWidget(m_feedback_button, 0, Qt::AlignVCenter);
+@@ -1687,6 +1697,16 @@ void WindowToolbar::set_arrangement(ToolbarArrangement arrangement, bool window_
+     update();
+ }
+ 
++void WindowToolbar::set_tab_row_below(bool below)
++{
++    if (property("tabRowBelow").toBool() == below)
++        return;
++    setProperty("tabRowBelow", below);
++    style()->unpolish(this);
++    style()->polish(this);
++    update();
++}
++
+ int WindowToolbar::height_in_row() const
+ {
+     return toolbar_height(m_window_controls_visible) + TOOLBAR_BOTTOM_LINE_HEIGHT;
+diff --git a/UI/Qt/WindowToolbar.h b/UI/Qt/WindowToolbar.h
+index dd05424c..d52bfe72 100644
+--- a/UI/Qt/WindowToolbar.h
++++ b/UI/Qt/WindowToolbar.h
+@@ -66,6 +66,8 @@ public:
+ 
+     // While the sidebar is collapsed, the toolbar holds the Ladybird button and the left sidebar's toggle here.
+     QWidget& sidebar_slot() { return *m_sidebar_slot; }
++    // With a row of tabs right below it, the toolbar has no line along its bottom, as the row is part of the header bar.
++    void set_tab_row_below(bool);
+     // The right sidebar's all-tabs button and toggle sit before any right-side window controls.
+     QWidget& trailing_sidebar_slot() { return *m_trailing_sidebar_slot; }
+     void restore_trailing_sidebar_slot();
+-- 
+2.56.1
+
