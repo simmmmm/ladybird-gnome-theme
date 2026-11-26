@@ -12,6 +12,7 @@ source, with a script that fetches Ladybird, applies the patch and builds it.
 
 - The toolbar is the window's header bar and holds the window controls.
 - Tabs sit in a row below it and share the whole row. Titles are centered.
+- With one tab open, the tab row is hidden.
 - A tab shows its close button only under the pointer.
 - The tab row has no new tab button. Open a tab with `Ctrl+T` or from the Ladybird menu.
 - Colors, corner radii and the window's 15 px corners come from libadwaita 1.10.
@@ -27,13 +28,7 @@ the sides and the bottom of the page.
 
 Install Ladybird's
 [build prerequisites](https://github.com/LadybirdBrowser/ladybird/blob/master/Documentation/BuildInstructionsLadybird.md)
-first. On Arch:
-
-```bash
-sudo pacman -S --needed autoconf-archive base-devel ccache cmake curl git less libgl libpulse nasm ninja python qt6-base qt6-positioning qt6-tools ttf-liberation tar unzip wayland xcb-util-wm zip
-```
-
-Then:
+first. Then:
 
 ```bash
 git clone https://github.com/simmmmm/ladybird-gnome-theme.git

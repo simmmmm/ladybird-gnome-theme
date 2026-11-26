@@ -46,7 +46,7 @@ Name=Ladybird (GNOME)
 Exec=$prefix/bin/ladybird-gnome %U
 Icon=$LADYBIRD_DIR/UI/Icons/ladybird.png
 Categories=Network;WebBrowser;
-StartupWMClass=Ladybird
+StartupWMClass=org.ladybird.Ladybird
 DESKTOP
 
 echo "Done. Start it with: $prefix/bin/ladybird-gnome"

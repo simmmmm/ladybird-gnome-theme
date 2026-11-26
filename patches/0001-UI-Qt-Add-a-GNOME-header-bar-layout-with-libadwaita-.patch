@@ -1,4 +1,4 @@
-From 1c78cc44b5d419dd020222c36180dfaee0661d45 Mon Sep 17 00:00:00 2001
+From e46bd0823056c99f3ea288b4011b3c05c617d7ba Mon Sep 17 00:00:00 2001
 From: simmmmm <38768749+simmmmm@users.noreply.github.com>
 Date: Thu, 26 Nov 2026 18:46:38 +0100
 Subject: [PATCH] UI/Qt: Add a GNOME header bar layout with libadwaita's look
@@ -23,15 +23,15 @@ applications:
 Everything hangs off use_header_bar_layout() in ChromeLayout.h. The
 vertical tab layouts are unchanged.
 ---
- UI/Qt/BrowserWindow.cpp |  12 +++--
+ UI/Qt/BrowserWindow.cpp |  12 ++--
  UI/Qt/ChromeLayout.h    |  11 ++++
  UI/Qt/ChromeStyle.cpp   |  22 ++++++--
- UI/Qt/ChromeStyle.h     |   6 ++-
- UI/Qt/TabBar.cpp        | 114 +++++++++++++++++++++++++++++++++++-----
- UI/Qt/Theme.cpp         |  56 ++++++++++----------
+ UI/Qt/ChromeStyle.h     |   6 +-
+ UI/Qt/TabBar.cpp        | 119 +++++++++++++++++++++++++++++++++++-----
+ UI/Qt/Theme.cpp         |  56 +++++++++----------
  UI/Qt/WindowToolbar.cpp |  22 +++++++-
  UI/Qt/WindowToolbar.h   |   2 +
- 8 files changed, 192 insertions(+), 53 deletions(-)
+ 8 files changed, 196 insertions(+), 54 deletions(-)
 
 diff --git a/UI/Qt/BrowserWindow.cpp b/UI/Qt/BrowserWindow.cpp
 index bf9e5762..f733bc12 100644
@@ -199,7 +199,7 @@ index fdc96872..c13db3b9 100644
  constexpr inline int LOADING_RING_PERIOD_MS = 900;
  // Before the site responds, the ring turns more slowly, at half opacity.
 diff --git a/UI/Qt/TabBar.cpp b/UI/Qt/TabBar.cpp
-index 2c4dd3ea..204162a7 100644
+index 2c4dd3ea..4f61bc83 100644
 --- a/UI/Qt/TabBar.cpp
 +++ b/UI/Qt/TabBar.cpp
 @@ -86,7 +86,8 @@
@@ -342,7 +342,23 @@ index 2c4dd3ea..204162a7 100644
                  // NB: A close button that stood in the favicon's place hides at once as its tab is deselected, rather
                  //     than fading out over the favicon.
                  if (!show_close_button && !has_room && close_button->isVisible())
-@@ -4418,6 +4462,8 @@ int TabWidget::vertical_tabs_layout_width() const
+@@ -3492,6 +3536,7 @@ void TabWidget::insert_tab(int index, Tab* widget, QString const& label)
+ 
+     m_stacked_widget->insertWidget(index, widget);
+     m_tab_bar->insertTab(index, label);
++    update_tab_chrome_visibility();
+     if (!m_tab_updates_deferred)
+         place_toolbar_over_page_column();
+ 
+@@ -3558,6 +3603,7 @@ Tab* TabWidget::take_tab(int index)
+     m_tab_bar->set_tab_close_button(index, nullptr);
+     m_tab_bar->set_tab_audio_button(index, nullptr);
+     m_tab_bar->removeTab(index);
++    update_tab_chrome_visibility();
+ 
+     if (m_tab_bar->count() > 0 && m_tab_bar->currentIndex() >= 0)
+         m_stacked_widget->setCurrentIndex(m_tab_bar->currentIndex());
+@@ -4418,6 +4464,8 @@ int TabWidget::vertical_tabs_layout_width() const
  
  bool TabWidget::should_show_window_controls_in_tab_toolbar() const
  {
@@ -351,7 +367,7 @@ index 2c4dd3ea..204162a7 100644
      return m_window_controls_visible && m_tab_bar->tab_layout() != TabLayout::Horizontal && !vertical_tabs_hold_window_controls() && !toolbar_is_in_sidebar();
  }
  
-@@ -4580,7 +4626,9 @@ void TabWidget::rebuild_layout()
+@@ -4580,7 +4628,9 @@ void TabWidget::rebuild_layout()
          rebuild_layout_for_horizontal_tabs();
          rebuild_page_column();
  
@@ -362,7 +378,7 @@ index 2c4dd3ea..204162a7 100644
          m_main_layout->addWidget(m_page_column, 1);
          m_page_column->show();
          m_vertical_tabs_content->hide();
-@@ -4619,6 +4667,16 @@ void TabWidget::rebuild_layout_for_horizontal_tabs()
+@@ -4619,6 +4669,16 @@ void TabWidget::rebuild_layout_for_horizontal_tabs()
      m_new_tab_button->setParent(m_tab_bar_row);
      m_new_tab_button->show();
      auto new_tab_button_room = HORIZONTAL_NEW_TAB_BUTTON_GAP - HORIZONTAL_TAB_END_ROOM + HORIZONTAL_NEW_TAB_BUTTON_SIZE + horizontal_tab_strip_drag_space();
@@ -379,7 +395,7 @@ index 2c4dd3ea..204162a7 100644
      // The Ladybird button comes first after the traffic lights, and first on the strip where the window controls are
      // on the other side. The all-tabs button follows it.
      // NB: The first tab's room for its foot takes part of the gap after the all-tabs button.
-@@ -4643,7 +4701,8 @@ void TabWidget::rebuild_layout_for_horizontal_tabs()
+@@ -4643,7 +4703,8 @@ void TabWidget::rebuild_layout_for_horizontal_tabs()
  
  void TabWidget::place_horizontal_new_tab_button()
  {
@@ -389,7 +405,7 @@ index 2c4dd3ea..204162a7 100644
          return;
  
      // The button is centered on the middle of the tabs, like everything else on the strip.
-@@ -4657,6 +4716,7 @@ void TabWidget::place_horizontal_new_tab_button()
+@@ -4657,6 +4718,7 @@ void TabWidget::place_horizontal_new_tab_button()
          + ((card_height - HORIZONTAL_NEW_TAB_BUTTON_HIT_SIZE) / 2);
      // Let the button reach the top of the strip when the window has no resize frame.
      auto hit_top = window()->contentsMargins().top() == 0 ? 0 : nominal_top;
@@ -397,7 +413,7 @@ index 2c4dd3ea..204162a7 100644
      m_new_tab_button->setFixedHeight(HORIZONTAL_NEW_TAB_BUTTON_HIT_SIZE + nominal_top - hit_top);
      m_new_tab_button->move(x + ((HORIZONTAL_NEW_TAB_BUTTON_SIZE - m_new_tab_button->width()) / 2), hit_top);
      m_new_tab_button->raise();
-@@ -4869,10 +4929,13 @@ void TabWidget::place_all_tabs_and_sidebar_toggle()
+@@ -4869,10 +4931,13 @@ void TabWidget::place_all_tabs_and_sidebar_toggle()
      }
  
      if (!toolbar_is_in_sidebar()) {
@@ -414,7 +430,7 @@ index 2c4dd3ea..204162a7 100644
              m_all_tabs_button->show();
          }
          return;
-@@ -4907,6 +4970,20 @@ void TabWidget::place_toolbar_sidebar_buttons()
+@@ -4907,6 +4972,20 @@ void TabWidget::place_toolbar_sidebar_buttons()
  
      trailing_slot.setVisible(m_tab_bar_visible && on_right);
  
@@ -435,7 +451,7 @@ index 2c4dd3ea..204162a7 100644
      if (!m_tab_bar_visible || !is_vertical || (m_vertical_tabs_expanded && !on_right)) {
          slot.hide();
          return;
-@@ -5046,6 +5123,8 @@ void TabWidget::rebuild_layout_for_vertical_tabs()
+@@ -5046,6 +5125,8 @@ void TabWidget::rebuild_layout_for_vertical_tabs()
  
      m_vertical_tab_bar_column_layout->addWidget(m_tab_bar);
      m_vertical_tab_bar_column_layout->addWidget(m_new_tab_button, 0, vertical_tabs_are_on_right() ? Qt::AlignRight : Qt::AlignLeft);
@@ -444,7 +460,7 @@ index 2c4dd3ea..204162a7 100644
      m_vertical_tab_bar_column_layout->addStretch(1);
  
      // The toolbar's other buttons sit at the bottom of the sidebar that holds it.
-@@ -5128,6 +5207,8 @@ void TabWidget::rebuild_page_column()
+@@ -5128,6 +5209,8 @@ void TabWidget::rebuild_page_column()
      m_toolbar_follows_page_column = true;
      m_toolbar_placeholder->setVisible(m_tab_bar_visible);
      m_page_column_layout->addWidget(m_toolbar_placeholder);
@@ -453,7 +469,7 @@ index 2c4dd3ea..204162a7 100644
      add_page_to_page_column();
  }
  
-@@ -5363,8 +5444,12 @@ void TabWidget::update_tab_layout()
+@@ -5363,8 +5446,12 @@ void TabWidget::update_tab_layout()
  
      // Everything on the strip but the tab bar: its margins, the window controls, and the new tab button with its gap.
      auto margins = m_tab_bar_row_layout->contentsMargins();
@@ -468,15 +484,19 @@ index 2c4dd3ea..204162a7 100644
      // NB: This is the room the window controls need, and not their width, which shrinks along with a strip that is too
      //     narrow for them. The minimum width below would then follow it down.
      if (!m_window_controls->isHidden())
-@@ -5416,6 +5501,7 @@ void TabWidget::update_tab_chrome_visibility()
+@@ -5414,8 +5501,10 @@ void TabWidget::update_tab_chrome_visibility()
+ {
+     auto tab_layout = m_tab_bar->tab_layout();
      auto is_horizontal = tab_layout == TabLayout::Horizontal;
-     auto show_top_row = m_tab_bar_visible && is_horizontal;
+-    auto show_top_row = m_tab_bar_visible && is_horizontal;
++    // NB: With a header bar, a lone tab needs no tab row, as in GNOME Web.
++    auto show_top_row = m_tab_bar_visible && is_horizontal && !(use_header_bar_layout() && m_tab_bar->count() <= 1);
      m_tab_bar_row->setVisible(show_top_row);
 +    m_toolbar->set_tab_row_below(use_header_bar_layout() && show_top_row);
      m_toolbar->setVisible(m_tab_bar_visible);
      m_toolbar_placeholder->setVisible(m_tab_bar_visible && m_toolbar_follows_page_column);
      m_vertical_tab_bar_column->setVisible(m_tab_bar_visible && !is_horizontal);
-@@ -5424,7 +5510,7 @@ void TabWidget::update_tab_chrome_visibility()
+@@ -5424,7 +5513,7 @@ void TabWidget::update_tab_chrome_visibility()
  
      auto show_window_controls = m_window_controls_visible
          && m_tab_bar_visible
