@@ -13,15 +13,15 @@ source, with a script that fetches Ladybird, applies the patch and builds it.
 - The toolbar is the window's header bar and holds the window controls.
 - Tabs sit in a row below it and share the whole row. Titles are centered.
 - A tab shows its close button only under the pointer.
+- The tab row has no new tab button. Open a tab with `Ctrl+T` or from the Ladybird menu.
 - Colors, corner radii and the window's 15 px corners come from libadwaita 1.10.
 
 It is active on Linux only. Ladybird's "Tabs on the side" and "Everything in the sidebar" layouts work as before.
 
-## Limits
+## Limit
 
-- The tab row has no new tab button. Use `Ctrl+T` or the Ladybird menu.
-- Ladybird cannot clip a page to a rounded corner, so with 15 px corners a 6 px band in the header bar's color runs
-  along the sides and the bottom of the page.
+Ladybird cannot clip a page to a rounded corner, so with 15 px corners a 6 px band in the header bar's color runs along
+the sides and the bottom of the page.
 
 ## Install
 
