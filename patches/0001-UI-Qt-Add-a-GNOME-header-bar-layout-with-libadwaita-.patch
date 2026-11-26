@@ -1,4 +1,4 @@
-From e46bd0823056c99f3ea288b4011b3c05c617d7ba Mon Sep 17 00:00:00 2001
+From 10de15587e9e7321f058c99a55be5e56e93b90c0 Mon Sep 17 00:00:00 2001
 From: simmmmm <38768749+simmmmm@users.noreply.github.com>
 Date: Thu, 26 Nov 2026 18:46:38 +0100
 Subject: [PATCH] UI/Qt: Add a GNOME header bar layout with libadwaita's look
@@ -23,18 +23,19 @@ applications:
 Everything hangs off use_header_bar_layout() in ChromeLayout.h. The
 vertical tab layouts are unchanged.
 ---
- UI/Qt/BrowserWindow.cpp |  12 ++--
+ UI/Qt/BrowserWindow.cpp |  13 ++--
  UI/Qt/ChromeLayout.h    |  11 ++++
- UI/Qt/ChromeStyle.cpp   |  22 ++++++--
+ UI/Qt/ChromeStyle.cpp   |  22 +++++--
  UI/Qt/ChromeStyle.h     |   6 +-
- UI/Qt/TabBar.cpp        | 119 +++++++++++++++++++++++++++++++++++-----
- UI/Qt/Theme.cpp         |  56 +++++++++----------
- UI/Qt/WindowToolbar.cpp |  22 +++++++-
- UI/Qt/WindowToolbar.h   |   2 +
- 8 files changed, 196 insertions(+), 54 deletions(-)
+ UI/Qt/TabBar.cpp        | 140 ++++++++++++++++++++++++++++++++++------
+ UI/Qt/TabBar.h          |   2 +
+ UI/Qt/Theme.cpp         |  56 ++++++++--------
+ UI/Qt/WindowToolbar.cpp |  61 +++++++++++++----
+ UI/Qt/WindowToolbar.h   |   5 ++
+ 9 files changed, 247 insertions(+), 69 deletions(-)
 
 diff --git a/UI/Qt/BrowserWindow.cpp b/UI/Qt/BrowserWindow.cpp
-index bf9e5762..f733bc12 100644
+index bf9e5762..05cc0c66 100644
 --- a/UI/Qt/BrowserWindow.cpp
 +++ b/UI/Qt/BrowserWindow.cpp
 @@ -72,7 +72,8 @@ namespace Ladybird {
@@ -47,7 +48,15 @@ index bf9e5762..f733bc12 100644
  static constexpr int MENU_BAR_LEADING_ROOM = 8;
  #if defined(AK_OS_MACOS)
  // NB: AppKit puts the traffic lights 10 px in, so they move this far to sit NATIVE_MACOS_WINDOW_CONTROLS_INSET in.
-@@ -2126,20 +2127,23 @@ void BrowserWindow::paintEvent(QPaintEvent* event)
+@@ -2109,6 +2110,7 @@ void BrowserWindow::update_window_border()
+     // and native page surfaces on Wayland are not clipped by the window mask.
+     auto contents_inset = draw_border ? qCeil(WINDOW_CORNER_RADIUS - ((WINDOW_CORNER_RADIUS - 1) / AK::sqrt(2.0))) : 0;
+     setContentsMargins(contents_inset, contents_inset, contents_inset, contents_inset);
++    m_tabs_container->set_window_top_inset(contents_inset);
+ 
+     if (draw_border) {
+         QPainterPath outline;
+@@ -2126,20 +2128,23 @@ void BrowserWindow::paintEvent(QPaintEvent* event)
      QMainWindow::paintEvent(event);
  
      QPainter painter(this);
@@ -199,7 +208,7 @@ index fdc96872..c13db3b9 100644
  constexpr inline int LOADING_RING_PERIOD_MS = 900;
  // Before the site responds, the ring turns more slowly, at half opacity.
 diff --git a/UI/Qt/TabBar.cpp b/UI/Qt/TabBar.cpp
-index 2c4dd3ea..4f61bc83 100644
+index 2c4dd3ea..7ce8846f 100644
 --- a/UI/Qt/TabBar.cpp
 +++ b/UI/Qt/TabBar.cpp
 @@ -86,7 +86,8 @@
@@ -469,7 +478,34 @@ index 2c4dd3ea..4f61bc83 100644
      add_page_to_page_column();
  }
  
-@@ -5363,8 +5446,12 @@ void TabWidget::update_tab_layout()
+@@ -5160,9 +5243,15 @@ void TabWidget::place_toolbar_over_page_column()
+     if (!m_toolbar_follows_page_column)
+         return;
+ 
++    // A window with rounded corners keeps its contents clear of them, which leaves room above a header bar. The bar
++    // moves up by half of that room, so its buttons sit in the middle. A tab row below it follows, and without one the bar keeps its height.
++    auto lift = use_header_bar_layout() && m_tab_bar->tab_layout() == TabLayout::Horizontal ? m_window_top_inset / 2 : 0;
++
+     // NB: The stand-in is as tall as the toolbar, which is only known once a tab's toolbar is in it.
+-    if (auto toolbar_height = m_toolbar->sizeHint().height(); m_toolbar_placeholder->height() != toolbar_height) {
+-        m_toolbar_placeholder->setFixedHeight(toolbar_height);
++    auto room_below = m_tab_bar_row->isHidden() ? lift : 0;
++    auto toolbar_height = m_toolbar->sizeHint().height() + room_below;
++    if (auto height = toolbar_height - lift; m_toolbar_placeholder->height() != height) {
++        m_toolbar_placeholder->setFixedHeight(height);
+         m_page_column_layout->activate();
+     }
+ 
+@@ -5172,7 +5261,7 @@ void TabWidget::place_toolbar_over_page_column()
+     auto position = m_page_column->mapTo(this, QPoint());
+     // NB: While the sidebar toggles, the page reaches past the window's edge, but the toolbar stays within the window.
+     auto toolbar_width = min(m_page_column->width(), width() - position.x());
+-    m_toolbar->setGeometry(position.x(), position.y(), toolbar_width, m_toolbar_placeholder->height());
++    m_toolbar->setGeometry(position.x(), position.y() - lift, toolbar_width, toolbar_height);
+     m_toolbar->stackUnder(m_vertical_tab_bar_column);
+ 
+     // Reparenting the page column when switching tab layouts can put its placeholder above the toolbar.
+@@ -5363,8 +5452,12 @@ void TabWidget::update_tab_layout()
  
      // Everything on the strip but the tab bar: its margins, the window controls, and the new tab button with its gap.
      auto margins = m_tab_bar_row_layout->contentsMargins();
@@ -484,7 +520,19 @@ index 2c4dd3ea..4f61bc83 100644
      // NB: This is the room the window controls need, and not their width, which shrinks along with a strip that is too
      //     narrow for them. The minimum width below would then follow it down.
      if (!m_window_controls->isHidden())
-@@ -5414,8 +5501,10 @@ void TabWidget::update_tab_chrome_visibility()
+@@ -5410,12 +5503,23 @@ void TabWidget::update_tab_button_visibility()
+     m_tab_bar->refresh_tab_layout();
+ }
+ 
++void TabWidget::set_window_top_inset(int inset)
++{
++    if (m_window_top_inset == inset)
++        return;
++    m_window_top_inset = inset;
++    update_tab_chrome_visibility();
++}
++
+ void TabWidget::update_tab_chrome_visibility()
  {
      auto tab_layout = m_tab_bar->tab_layout();
      auto is_horizontal = tab_layout == TabLayout::Horizontal;
@@ -493,10 +541,11 @@ index 2c4dd3ea..4f61bc83 100644
 +    auto show_top_row = m_tab_bar_visible && is_horizontal && !(use_header_bar_layout() && m_tab_bar->count() <= 1);
      m_tab_bar_row->setVisible(show_top_row);
 +    m_toolbar->set_tab_row_below(use_header_bar_layout() && show_top_row);
++    place_toolbar_over_page_column();
      m_toolbar->setVisible(m_tab_bar_visible);
      m_toolbar_placeholder->setVisible(m_tab_bar_visible && m_toolbar_follows_page_column);
      m_vertical_tab_bar_column->setVisible(m_tab_bar_visible && !is_horizontal);
-@@ -5424,7 +5513,7 @@ void TabWidget::update_tab_chrome_visibility()
+@@ -5424,7 +5528,7 @@ void TabWidget::update_tab_chrome_visibility()
  
      auto show_window_controls = m_window_controls_visible
          && m_tab_bar_visible
@@ -505,6 +554,26 @@ index 2c4dd3ea..4f61bc83 100644
      if (m_window_controls_reveal) {
          // NB: Without a toolbar row or a tab strip, nothing holds the window controls, so they stay out of sight.
          if (show_window_controls && !is_horizontal && !vertical_tabs_hold_window_controls()) {
+diff --git a/UI/Qt/TabBar.h b/UI/Qt/TabBar.h
+index e07053ad..9f7d8ba1 100644
+--- a/UI/Qt/TabBar.h
++++ b/UI/Qt/TabBar.h
+@@ -338,6 +338,7 @@ public:
+     void set_current_tab(Tab*);
+ 
+     WindowToolbar& toolbar() const { return *m_toolbar; }
++    void set_window_top_inset(int);
+     BookmarksBar& bookmarks_bar() const { return m_bookmarks_bar->bar(); }
+     void update_bookmarks_bar_visibility();
+ 
+@@ -448,6 +449,7 @@ private:
+     int vertical_tabs_tab_width() const;
+     void update_vertical_tabs_button_layout();
+     void update_tab_chrome_visibility();
++    int m_window_top_inset { 0 };
+     void recreate_icons();
+     void update_vertical_tabs_toggle_icon();
+     void update_chrome_style();
 diff --git a/UI/Qt/Theme.cpp b/UI/Qt/Theme.cpp
 index 9ee546d9..10ca4b3c 100644
 --- a/UI/Qt/Theme.cpp
@@ -612,7 +681,7 @@ index 9ee546d9..10ca4b3c 100644
      .link = rgb(0x6aa8ff),
      .warning = rgb(0xf2a33a),
 diff --git a/UI/Qt/WindowToolbar.cpp b/UI/Qt/WindowToolbar.cpp
-index 22903427..0e44d07e 100644
+index 22903427..d99a4ca0 100644
 --- a/UI/Qt/WindowToolbar.cpp
 +++ b/UI/Qt/WindowToolbar.cpp
 @@ -1218,6 +1218,9 @@ WindowToolbar::WindowToolbar(WebView::IsPrivate is_private, QWidget* parent)
@@ -625,23 +694,82 @@ index 22903427..0e44d07e 100644
  
      auto* toolbar_container_layout = new QVBoxLayout(this);
      toolbar_container_layout->setSpacing(0);
-@@ -1435,7 +1438,14 @@ void WindowToolbar::lay_out_as_row()
-     toolbar_layout->addWidget(m_sidebar_slot, 0, Qt::AlignVCenter);
-     toolbar_layout->addWidget(m_navigation_buttons, 0, Qt::AlignVCenter);
+@@ -1357,6 +1360,9 @@ WindowToolbar::WindowToolbar(WebView::IsPrivate is_private, QWidget* parent)
+ 
+     lay_out_as_row();
+     toolbar_container_layout->addWidget(m_toolbar);
++    // NB: A header bar without a tab row below is taller than its toolbar, which stays at its top.
++    if (use_header_bar_layout())
++        toolbar_container_layout->addStretch();
+ 
+     recreate_icons();
+     update_chrome_style();
+@@ -1405,9 +1411,8 @@ void WindowToolbar::restore_trailing_sidebar_slot()
+ {
+     if (m_arrangement != ToolbarArrangement::Row || m_trailing_sidebar_slot->parentWidget() == m_toolbar)
+         return;
+-    auto* row_layout = static_cast<QBoxLayout*>(m_toolbar->layout());
+-    auto index = m_window_controls_on_left ? row_layout->count() : row_layout->indexOf(m_window_controls_separator);
+-    row_layout->insertWidget(index, m_trailing_sidebar_slot, 0, Qt::AlignVCenter);
++    auto index = m_window_controls_on_left ? m_trailing_row->count() : m_trailing_row->indexOf(m_window_controls_separator);
++    m_trailing_row->insertWidget(index, m_trailing_sidebar_slot, 0, Qt::AlignVCenter);
+ }
+ 
+ int WindowToolbar::trailing_sidebar_slot_right_inset(bool window_controls_visible) const
+@@ -1427,22 +1432,42 @@ void WindowToolbar::lay_out_as_row()
+     toolbar_layout->setSpacing(TOOLBAR_SPACING);
+     toolbar_layout->setContentsMargins(TOOLBAR_HORIZONTAL_MARGIN, 0, toolbar_right_margin(false), 0);
+ 
++    // A header bar keeps its address field in the middle of the window: the buttons on either side of it get rows of
++    // their own, an eighth of the toolbar each.
++    QBoxLayout* leading_row = toolbar_layout;
++    QBoxLayout* trailing_row = toolbar_layout;
++    if (use_header_bar_layout()) {
++        leading_row = new QHBoxLayout;
++        trailing_row = new QHBoxLayout;
++        leading_row->setSpacing(TOOLBAR_SPACING);
++        trailing_row->setSpacing(TOOLBAR_SPACING);
++    }
++    m_trailing_row = trailing_row;
++
+     if (m_window_controls_on_left) {
+-        toolbar_layout->addWidget(m_window_controls, 0, Qt::AlignVCenter);
++        leading_row->addWidget(m_window_controls, 0, Qt::AlignVCenter);
+         if constexpr (!use_native_macos_window_controls())
+-            toolbar_layout->addWidget(m_window_controls_separator, 0, Qt::AlignVCenter);
++            leading_row->addWidget(m_window_controls_separator, 0, Qt::AlignVCenter);
+     }
+-    toolbar_layout->addWidget(m_sidebar_slot, 0, Qt::AlignVCenter);
+-    toolbar_layout->addWidget(m_navigation_buttons, 0, Qt::AlignVCenter);
++    leading_row->addWidget(m_sidebar_slot, 0, Qt::AlignVCenter);
++    leading_row->addWidget(m_navigation_buttons, 0, Qt::AlignVCenter);
      m_navigation_buttons->show();
 -    toolbar_layout->addWidget(&field_slot(), 1);
-+    // A header bar keeps its address field in the middle, with an eighth of the free room on either side of it.
+-    toolbar_layout->addWidget(m_downloads_button, 0, Qt::AlignVCenter);
 +    if (use_header_bar_layout()) {
-+        toolbar_layout->addStretch(1);
++        leading_row->addStretch(1);
++        toolbar_layout->addLayout(leading_row, 1);
 +        toolbar_layout->addWidget(&field_slot(), 6);
-+        toolbar_layout->addStretch(1);
++        toolbar_layout->addLayout(trailing_row, 1);
++        trailing_row->addStretch(1);
 +    } else {
 +        toolbar_layout->addWidget(&field_slot(), 1);
 +    }
-     toolbar_layout->addWidget(m_downloads_button, 0, Qt::AlignVCenter);
++    trailing_row->addWidget(m_downloads_button, 0, Qt::AlignVCenter);
      if (m_feedback_button)
-         toolbar_layout->addWidget(m_feedback_button, 0, Qt::AlignVCenter);
-@@ -1687,6 +1697,16 @@ void WindowToolbar::set_arrangement(ToolbarArrangement arrangement, bool window_
+-        toolbar_layout->addWidget(m_feedback_button, 0, Qt::AlignVCenter);
+-    toolbar_layout->addWidget(m_trailing_sidebar_slot, 0, Qt::AlignVCenter);
++        trailing_row->addWidget(m_feedback_button, 0, Qt::AlignVCenter);
++    trailing_row->addWidget(m_trailing_sidebar_slot, 0, Qt::AlignVCenter);
+     if (!m_window_controls_on_left) {
+-        toolbar_layout->addWidget(m_window_controls_separator, 0, Qt::AlignVCenter);
+-        toolbar_layout->addWidget(m_window_controls, 0, Qt::AlignVCenter);
++        trailing_row->addWidget(m_window_controls_separator, 0, Qt::AlignVCenter);
++        trailing_row->addWidget(m_window_controls, 0, Qt::AlignVCenter);
+     }
+ 
+     host_field_in_panel();
+@@ -1687,6 +1712,16 @@ void WindowToolbar::set_arrangement(ToolbarArrangement arrangement, bool window_
      update();
  }
  
@@ -659,10 +787,18 @@ index 22903427..0e44d07e 100644
  {
      return toolbar_height(m_window_controls_visible) + TOOLBAR_BOTTOM_LINE_HEIGHT;
 diff --git a/UI/Qt/WindowToolbar.h b/UI/Qt/WindowToolbar.h
-index dd05424c..d52bfe72 100644
+index dd05424c..930c6743 100644
 --- a/UI/Qt/WindowToolbar.h
 +++ b/UI/Qt/WindowToolbar.h
-@@ -66,6 +66,8 @@ public:
+@@ -19,6 +19,7 @@
+ #include <QWidget>
+ 
+ class QAction;
++class QBoxLayout;
+ class QHBoxLayout;
+ class QToolButton;
+ 
+@@ -66,6 +67,8 @@ public:
  
      // While the sidebar is collapsed, the toolbar holds the Ladybird button and the left sidebar's toggle here.
      QWidget& sidebar_slot() { return *m_sidebar_slot; }
@@ -671,6 +807,15 @@ index dd05424c..d52bfe72 100644
      // The right sidebar's all-tabs button and toggle sit before any right-side window controls.
      QWidget& trailing_sidebar_slot() { return *m_trailing_sidebar_slot; }
      void restore_trailing_sidebar_slot();
+@@ -165,6 +168,8 @@ private:
+     QWidget* m_window_controls_separator { nullptr };
+     QWidget* m_sidebar_slot { nullptr };
+     QWidget* m_trailing_sidebar_slot { nullptr };
++    // The row layout that holds the buttons after the address field.
++    QBoxLayout* m_trailing_row { nullptr };
+     QWidget* m_window_controls { nullptr };
+     QToolButton* m_minimize_window_button { nullptr };
+     QToolButton* m_maximize_window_button { nullptr };
 -- 
 2.56.1
 
